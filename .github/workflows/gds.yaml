@@ -18,6 +18,26 @@ jobs:
         with:
           pdk: sky130A
 
+      # Copies the key LibreLane lines into the run summary, which is readable
+      # without signing in to GitHub (the full log is not).
+      - name: LibreLane report
+        if: always()
+        shell: bash
+        run: |
+          {
+            echo '## LibreLane report'
+            echo '```'
+            ls runs/wokwi 2>/dev/null | tail -12
+            grep -rhE '\[(ERROR|WARNING) (DPL|RSZ|GPL|CTS|GRT|DRT|PDN)-|Util\(%\)|[Uu]tilization|[Ii]nserted|Resized|[Hh]old' \
+              runs/wokwi --include='*.log' 2>/dev/null | tail -80
+            echo '```'
+            echo '### Metrics'
+            echo '```'
+            f=$(ls -t runs/wokwi/*/state_out.json 2>/dev/null | head -1)
+            [ -n "$f" ] && python3 -c "import json,sys; m=json.load(open(sys.argv[1]))['metrics']; [print(k, m[k]) for k in sorted(m) if any(s in k for s in ('utilization','instance__count','instance__area','timing__hold','timing__setup','route__drc','design__die','design__core'))]" "$f"
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+
   precheck:
     needs: gds
     runs-on: ubuntu-24.04
