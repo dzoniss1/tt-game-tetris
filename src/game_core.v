@@ -23,8 +23,8 @@
  *  - The VGA position comes in 20-pixel cells (vga_cells.v), so pixel -> cell
  *    is plain subtraction of small numbers. The score counts in BCD, so no
  *    dividers.
- *  - Each cell keeps the 3-bit type of the piece that locked there, so blocks
- *    keep their colour until game over.
+ *  - Each cell keeps the 3-bit colour (1..7, random per piece, not tied to the
+ *    piece type) of the piece that locked there, until game over.
  *
  * Screen: board 200x400 at (220,40) in 20x20 cells, 4-pixel grey frame,
  * score S### and best H### above the board.
@@ -168,6 +168,7 @@ module game_core (
   // is stored modulo 16, so -2 is 14: every cell column then comes out
   // modulo 16 too, and any value >= 10 is outside the board.
   reg [2:0]  ptype;
+  reg [2:0]  pcol;            // colour 1..7, random per piece, not tied to the type
   reg [1:0]  prot;
   reg [3:0]  px;
   reg [4:0]  pu;
@@ -204,7 +205,7 @@ module game_core (
   // Board: 20 rows of 10 cells in a chain of row registers (a shift
   // register) that turns by one row every clock. The last one (head) holds
   // board row xl; the one before it holds the row above. Each cell holds a
-  // 3-bit code, 0 = empty or piece type + 1, kept as three 10-bit bit planes
+  // 3-bit code, 0 = empty or the colour 1..7, kept as three 10-bit bit planes
   // (a = bit 0, b = bit 1, c = bit 2), because the Vulkos simulator has no
   // wide vectors. fb_* is written back as the new value of the head row.
   // ------------------------------------------------------------------
@@ -278,7 +279,7 @@ module game_core (
   wire lock_wr  = (st == S_LOCK) && tbit && at_row;
   wire shift_dn = flag || full_now;           // S_CPASS: copy rows down from here on
 
-  wire [2:0] code    = ptype + 3'd1;             // what a locked cell stores
+  wire [2:0] code    = pcol;                     // what a locked cell stores
   wire [9:0] onehot  = 10'd1 << col;
   wire       clr_all = rst || (st == S_OVER && !over) || st == S_CLR2;
   wire       mv_dn   = (st == S_CPASS) && shift_dn;
@@ -333,6 +334,7 @@ module game_core (
     if (rst) begin
       st <= S_OVER; over <= 1'b0;
       lfsr <= 8'hA5;
+      pcol <= 3'd0;
       lcnt <= 4'd0; spd <= 4'd9; gcnt <= 4'd0;
       in_s <= 4'd0; in_prev <= 4'd0; mode <= 1'b0;
       fcnt <= 4'd0;
@@ -425,8 +427,11 @@ module game_core (
         end
 
         S_SPAWN: begin
-          if (lfsr[2:0] != 3'd7) begin      // reject 7: uniform over 7 pieces
+          // Random type (reject 7: uniform over 7 pieces) and random colour
+          // 1..7, never the colour of the previous piece.
+          if (lfsr[2:0] != 3'd7 && lfsr[5:3] != 3'd0 && lfsr[5:3] != pcol) begin
             ptype <= lfsr[2:0];
+            pcol  <= lfsr[5:3];
             prot  <= 2'd0;
             px    <= 4'd3;
             pu    <= 5'd19;
@@ -513,17 +518,17 @@ module game_core (
   // ------------------------------------------------------------------
   wire piece_on = (st != S_OVER) && (dxs[3:2] == 2'd0) && (dys[4:2] == 3'd0) && tbit;
 
-  // One palette by piece type, for the falling piece and the locked cells.
+  // One palette by colour number, for the falling piece and the locked cells.
   reg [5:0] pal;
   always @(*) begin
-    case (piece_on ? ptype : ccode - 3'd1)
-      3'd0:    pal = 6'b100000;
-      3'd1:    pal = 6'b111101;
-      3'd2:    pal = 6'b111110;
-      3'd3:    pal = 6'b101111;
-      3'd4:    pal = 6'b101110;
-      3'd5:    pal = 6'b110110;
-      default: pal = 6'b110111;
+    case (piece_on ? pcol : ccode)
+      3'd1:    pal = 6'b110000;   // red
+      3'd2:    pal = 6'b111000;   // orange
+      3'd3:    pal = 6'b111100;   // yellow
+      3'd4:    pal = 6'b001100;   // green
+      3'd5:    pal = 6'b001111;   // cyan
+      3'd6:    pal = 6'b000111;   // blue
+      default: pal = 6'b110011;   // magenta
     endcase
   end
 
