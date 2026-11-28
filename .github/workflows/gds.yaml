@@ -18,25 +18,23 @@ jobs:
         with:
           pdk: sky130A
 
-      # Copies the key LibreLane lines into the run summary, which is readable
-      # without signing in to GitHub (the full log is not).
+      # Collects the key LibreLane lines (errors, utilization, buffers, hold) and
+      # the final metrics. They go into the run summary, and into an annotation,
+      # which unlike the full log can be read without signing in to GitHub.
       - name: LibreLane report
         if: always()
         shell: bash
         run: |
           {
-            echo '## LibreLane report'
-            echo '```'
-            ls runs/wokwi 2>/dev/null | tail -12
-            grep -rhE '\[(ERROR|WARNING) (DPL|RSZ|GPL|CTS|GRT|DRT|PDN)-|Util\(%\)|[Uu]tilization|[Ii]nserted|Resized|[Hh]old' \
-              runs/wokwi --include='*.log' 2>/dev/null | tail -80
-            echo '```'
-            echo '### Metrics'
-            echo '```'
+            ls runs/wokwi 2>/dev/null | grep -v '\.' | tail -3
+            grep -rhE '\[ERROR|\[WARNING (DPL|GPL|CTS|GRT|DRT)-|Util\(%\)|Effective utilization|Inserted [0-9]+ hold|hold violations' \
+              runs/wokwi --include='*.log' 2>/dev/null | sort | uniq -c | sort -rn | head -25
             f=$(ls -t runs/wokwi/*/state_out.json 2>/dev/null | head -1)
-            [ -n "$f" ] && python3 -c "import json,sys; m=json.load(open(sys.argv[1]))['metrics']; [print(k, m[k]) for k in sorted(m) if any(s in k for s in ('utilization','instance__count','instance__area','timing__hold','timing__setup','route__drc','design__die','design__core'))]" "$f"
-            echo '```'
-          } >> "$GITHUB_STEP_SUMMARY"
+            [ -n "$f" ] && python3 -c "import json,sys; m=json.load(open(sys.argv[1]))['metrics']; [print(k, m[k]) for k in sorted(m) if any(s in k for s in ('utilization','instance__count__hold','timing__hold__ws','timing__setup__ws','route__drc_errors','antenna__violating'))]" "$f"
+          } > librelane_report.txt || true
+          { echo '## LibreLane report'; echo '```'; cat librelane_report.txt; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+          msg=$(sed -e 's/%/%25/g' librelane_report.txt | awk '{printf "%s%%0A", $0}')
+          echo "::notice title=LibreLane report::${msg}"
 
   precheck:
     needs: gds
