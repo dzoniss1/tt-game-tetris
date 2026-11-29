@@ -27,7 +27,7 @@
  *    piece type) of the piece that locked there, until game over.
  *
  * Screen: board 200x400 at (220,40) in 20x20 cells, 4-pixel grey frame,
- * score S#### and best H#### above the board. Scoring: a piece that clears
+ * score S### and best H### above the board. Scoring: a piece that clears
  * 1/2/3/4 lines scores 1/3/5/8 points times (level + 1), added one point per
  * clock so the best score can simply follow the score.
  */
@@ -180,9 +180,9 @@ module game_core (
   reg [3:0]  lcnt, gcnt;
   reg [3:0]  spd;             // frames per gravity step - 1: 9 at level 0, down to 1
 
-  // Score: points for cleared lines, 4 BCD digits, saturating at 9999.
-  reg [15:0] score;
-  reg [15:0] best_score;
+  // Score: points for cleared lines, 3 BCD digits, saturating at 999.
+  reg [11:0] score;
+  reg [11:0] best_score;
   reg [2:0]  nclr;            // lines cleared by the piece just locked
   reg [3:0]  pts;             // points of the current pass still to add
   reg [3:0]  rep;             // passes: from spd up to 9, i.e. level + 1 passes
@@ -319,15 +319,13 @@ module game_core (
     if (xl == 5'd0)    ccode <= ncode;
   end
 
-  // BCD increment, saturating at 9999.
-  wire [3:0]  s0 = score[3:0], s1 = score[7:4], s2 = score[11:8], s3 = score[15:12];
+  // BCD increment, saturating at 999.
+  wire [3:0]  s0 = score[3:0], s1 = score[7:4], s2 = score[11:8];
   wire        bcd_c0 = (s0 == 4'd9);
   wire        bcd_c1 = bcd_c0 && (s1 == 4'd9);
-  wire        bcd_c2 = bcd_c1 && (s2 == 4'd9);
-  wire        smax = bcd_c2 && (s3 == 4'd9);
-  wire [15:0] score_next = smax ? score :
-                           { bcd_c2 ? s3 + 4'd1 : s3,
-                             bcd_c1 ? (bcd_c2 ? 4'd0 : s2 + 4'd1) : s2,
+  wire        smax = bcd_c1 && (s2 == 4'd9);
+  wire [11:0] score_next = smax ? score :
+                           { bcd_c1 ? s2 + 4'd1 : s2,
                              bcd_c0 ? (bcd_c1 ? 4'd0 : s1 + 4'd1) : s1,
                              bcd_c0 ? 4'd0 : s0 + 4'd1 };
 
@@ -350,8 +348,8 @@ module game_core (
       lcnt <= 4'd0; spd <= 4'd9; gcnt <= 4'd0;
       in_s <= 4'd0; in_prev <= 4'd0; mode <= 1'b0;
       fcnt <= 4'd0;
-      score <= 16'd0;
-      best_score <= 16'd0;
+      score <= 12'd0;
+      best_score <= 12'd0;
     end else begin
 
       // ---- per-frame input processing (in IDLE/OVER)
@@ -472,7 +470,7 @@ module game_core (
           if (restart) begin
             over  <= 1'b0;
             lcnt  <= 4'd0; spd <= 4'd9; gcnt <= 4'd0;
-            score <= 16'd0;
+            score <= 12'd0;
             st    <= S_CLR1;
           end
         end
@@ -498,12 +496,10 @@ module game_core (
     if (l_sc) begin
       case (cx)
         6'd0: ch = 5'd19;                       // S
-        6'd1: ch = {1'b0, score[15:12]};
-        6'd2: ch = {1'b0, score[11:8]};
-        6'd3: ch = {1'b0, score[7:4]};
-        6'd4: ch = {1'b0, score[3:0]};
-        6'd5: ch = 5'd14;                       // H
-        6'd6: ch = {1'b0, best_score[15:12]};
+        6'd1: ch = {1'b0, score[11:8]};
+        6'd2: ch = {1'b0, score[7:4]};
+        6'd3: ch = {1'b0, score[3:0]};
+        6'd6: ch = 5'd14;                       // H
         6'd7: ch = {1'b0, best_score[11:8]};
         6'd8: ch = {1'b0, best_score[7:4]};
         6'd9: ch = {1'b0, best_score[3:0]};
