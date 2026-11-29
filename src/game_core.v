@@ -27,7 +27,9 @@
  *    piece type) of the piece that locked there, until game over.
  *
  * Screen: board 200x400 at (220,40) in 20x20 cells, 4-pixel grey frame,
- * score S### and best H### above the board.
+ * score S#### and best H#### above the board. Scoring: a piece that clears
+ * 1/2/3/4 lines scores 1/3/5/8 points times (level + 1), added one point per
+ * clock so the best score can simply follow the score.
  */
 `default_nettype none
 
@@ -151,7 +153,8 @@ module game_core (
              S_CPASS = 4'd8,   // line clear: one turn that drops the lowest full row
              S_SPAWN = 4'd9,   // pick random piece and test spawn
              S_CLR1  = 4'd10,  // restart: wait for the bottom row
-             S_CLR2  = 4'd11;  // restart: one turn writing empty rows
+             S_CLR2  = 4'd11,  // restart: one turn writing empty rows
+             S_SCORE = 4'd12;  // add the points of a line clear, one per clock
 
   // The action being tried. In a frame they are tried in this order.
   localparam OP_ROT = 2'd0, OP_H = 2'd1, OP_D = 2'd2, OP_NONE = 2'd3;
@@ -177,9 +180,16 @@ module game_core (
   reg [3:0]  lcnt, gcnt;
   reg [3:0]  spd;             // frames per gravity step - 1: 9 at level 0, down to 1
 
-  // Score: one point for each tetromino locked into the board, 3 BCD digits.
-  reg [11:0] score;
-  reg [11:0] best_score;
+  // Score: points for cleared lines, 4 BCD digits, saturating at 9999.
+  reg [15:0] score;
+  reg [15:0] best_score;
+  reg [2:0]  nclr;            // lines cleared by the piece just locked
+  reg [3:0]  pts;             // points of the current pass still to add
+  reg [3:0]  rep;             // passes: from spd up to 9, i.e. level + 1 passes
+
+  wire [3:0] pts_tab = (nclr == 3'd1) ? 4'd1 :         // single
+                       (nclr == 3'd2) ? 4'd3 :         // double
+                       (nclr == 3'd3) ? 4'd5 : 4'd8;   // triple, TETRIS
 
   // Inputs are sampled once per frame. One clock later (tick) the frame
   // counters update, and the FSM starts on the clock after that, so every
@@ -309,13 +319,15 @@ module game_core (
     if (xl == 5'd0)    ccode <= ncode;
   end
 
-  // BCD increment, saturating at 999.
-  wire [3:0]  s0 = score[3:0], s1 = score[7:4], s2 = score[11:8];
+  // BCD increment, saturating at 9999.
+  wire [3:0]  s0 = score[3:0], s1 = score[7:4], s2 = score[11:8], s3 = score[15:12];
   wire        bcd_c0 = (s0 == 4'd9);
   wire        bcd_c1 = bcd_c0 && (s1 == 4'd9);
-  wire        smax = bcd_c1 && (s2 == 4'd9);
-  wire [11:0] score_next = smax ? score :
-                           { bcd_c1 ? s2 + 4'd1 : s2,
+  wire        bcd_c2 = bcd_c1 && (s2 == 4'd9);
+  wire        smax = bcd_c2 && (s3 == 4'd9);
+  wire [15:0] score_next = smax ? score :
+                           { bcd_c2 ? s3 + 4'd1 : s3,
+                             bcd_c1 ? (bcd_c2 ? 4'd0 : s2 + 4'd1) : s2,
                              bcd_c0 ? (bcd_c1 ? 4'd0 : s1 + 4'd1) : s1,
                              bcd_c0 ? 4'd0 : s0 + 4'd1 };
 
@@ -338,8 +350,8 @@ module game_core (
       lcnt <= 4'd0; spd <= 4'd9; gcnt <= 4'd0;
       in_s <= 4'd0; in_prev <= 4'd0; mode <= 1'b0;
       fcnt <= 4'd0;
-      score <= 12'd0;
-      best_score <= 12'd0;
+      score <= 16'd0;
+      best_score <= 16'd0;
     end else begin
 
       // ---- per-frame input processing (in IDLE/OVER)
@@ -402,10 +414,8 @@ module game_core (
         S_LOCK: if (cell_done) begin
           k <= k + 4'd1;
           if (last_cell) begin
-            // Count this tetromino once, at the end of its lock operation.
-            score <= score_next;
-            if (score == best_score) best_score <= score_next;
-            st <= S_CWAIT;
+            nclr <= 3'd0;
+            st   <= S_CWAIT;
           end
         end
 
@@ -416,14 +426,28 @@ module game_core (
           if (xl == 5'd19) begin
             flag <= 1'b0;
             if (shift_dn) begin               // a row was dropped: count it, go again
+              nclr <= nclr + 3'd1;
               if (lcnt == 4'd9) begin
                 lcnt <= 4'd0;
                 if (spd != 4'd1) spd <= spd - 4'd1;
               end else
                 lcnt <= lcnt + 4'd1;
-            end else
+            end else if (nclr == 3'd0)
               st <= S_SPAWN;
+            else begin
+              pts <= pts_tab;
+              rep <= spd;                     // level + 1 passes (spd 9 = level 0)
+              st  <= S_SCORE;
+            end
           end
+        end
+
+        S_SCORE: begin
+          score <= score_next;
+          if (score == best_score) best_score <= score_next;
+          if (pts != 4'd1)       pts <= pts - 4'd1;
+          else if (rep != 4'd9)  begin pts <= pts_tab; rep <= rep + 4'd1; end
+          else                   st <= S_SPAWN;
         end
 
         S_SPAWN: begin
@@ -448,7 +472,7 @@ module game_core (
           if (restart) begin
             over  <= 1'b0;
             lcnt  <= 4'd0; spd <= 4'd9; gcnt <= 4'd0;
-            score <= 12'd0;
+            score <= 16'd0;
             st    <= S_CLR1;
           end
         end
@@ -474,10 +498,12 @@ module game_core (
     if (l_sc) begin
       case (cx)
         6'd0: ch = 5'd19;                       // S
-        6'd1: ch = {1'b0, score[11:8]};
-        6'd2: ch = {1'b0, score[7:4]};
-        6'd3: ch = {1'b0, score[3:0]};
-        6'd6: ch = 5'd14;                       // H
+        6'd1: ch = {1'b0, score[15:12]};
+        6'd2: ch = {1'b0, score[11:8]};
+        6'd3: ch = {1'b0, score[7:4]};
+        6'd4: ch = {1'b0, score[3:0]};
+        6'd5: ch = 5'd14;                       // H
+        6'd6: ch = {1'b0, best_score[15:12]};
         6'd7: ch = {1'b0, best_score[11:8]};
         6'd8: ch = {1'b0, best_score[7:4]};
         6'd9: ch = {1'b0, best_score[3:0]};
